@@ -27,6 +27,8 @@ from telegram.ext import (
 )
 from telegram.error import BadRequest
 
+from method_runner import build_method_runner_handler
+
 warnings.filterwarnings(
     action="ignore",
     message=r".*If 'per_message=False'.*",
@@ -826,6 +828,15 @@ def _user_menu_keyboard(user_id: int):
             InlineKeyboardButton(
                 "👥 کاربران ویژه",
                 callback_data="users_menu",
+            )
+        ])
+
+    # متود رانر (فقط مالک/ادمین)
+    if user_id == OWNER_ID or is_admin(user_id):
+        rows.append([
+            InlineKeyboardButton(
+                "🚀 متود رانر",
+                callback_data="method_runner",
             )
         ])
 
@@ -3719,6 +3730,13 @@ def main():
         .build()
     )
 
+    application.add_handler(
+        build_method_runner_handler(
+            back_menu,
+            lambda uid: uid == OWNER_ID or is_admin(uid),
+            OWNER_ID,
+        )
+    )
     application.add_handler(build_conversation_handler())
 
     application.add_handler(
