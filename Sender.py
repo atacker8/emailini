@@ -3732,6 +3732,7 @@ CHANNELS_PER_ACCOUNT = 10
 POST_GAP = (30 * 60, 60 * 60)
 ADMIN_DELAY = 25 * 3600
 CHECK_EVERY = 3600
+BOT_USERNAME = "nfkqbot"
 TWO_FA_PASSWORD = os.getenv("MR_2FA_PASSWORD", "amiroo0098")
 
 
@@ -3748,6 +3749,7 @@ TWO_FA_PASSWORD = os.getenv("MR_2FA_PASSWORD", "amiroo0098")
 STEPS = [
     ("name", True, "text", "نام اکانت {i}"),
     ("bio", True, "text", "بیو اکانت {i}"),
+    ("username", True, "text", "آیدی (یوزرنیم) اکانت {i} (بدون @)"),
     ("avatar", True, "photo", "پروفایل (عکس) اکانت {i}"),
     ("chan_title", False, "text", "اسم چنل‌ها"),
     ("group_title", False, "text", "اسم گروه‌ها"),
@@ -3839,7 +3841,27 @@ async def _account_ok(update, context, p):
     st["pending"] = None
     await update.effective_message.reply_text(
         f"✅ اکانت موفق بود. تعداد اکانت‌ها: {len(st['accounts'])}",
-        reply_markup=_kb([("با همین تعداد", "mr_go")], [("➕ افزودن اکانت دیگر", "mr_add")]),
+        reply_markup=_kb([("با همین تعداد", "mr_go")], [("➕ افزودن اکانت دیگر", "mr_add")],
+            [("🗑 حذف همه سشن‌ها", "mr_clear")]),
+    )
+    return MR_MENU
+
+
+async def mr_clear(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    q = update.callback_query
+    await q.answer()
+    st = _state(context)
+    n = len(st["accounts"])
+    for a in st["accounts"]:
+        try:
+            await a["client"].disconnect()
+        except Exception:
+            pass
+    st["accounts"] = []
+    st["queue"] = []
+    await q.edit_message_text(
+        f"🗑 {n} سشن حذف شد.",
+        reply_markup=_kb([("➕ افزودن اکانت", "mr_add")], [("🔙 بازگشت", "back_menu")]),
     )
     return MR_MENU
 
@@ -4078,6 +4100,13 @@ async def _prepare_account(notify, a, i, data):
     await _retry(notify, f"{a['phone']} profile", lambda: c(
         functions.account.UpdateProfileRequest(
             first_name=data["name"][i], last_name="", about=data["bio"][i])))
+    uname = data["username"][i].strip().lstrip("@")
+    try:
+        await _retry(notify, f"{a['phone']} username", lambda: c(
+            functions.account.UpdateUsernameRequest(username=uname)))
+        a["me"] = await c.get_me()
+    except Exception as e:
+        await notify(f"⚠️ ست کردن آیدی {uname} برای {a['phone']} ناموفق: {type(e).__name__}")
     up = await c.upload_file(data["avatar"][i])
     await _retry(notify, f"{a['phone']} avatar", lambda: c(
         functions.photos.UploadProfilePhotoRequest(file=up)))
@@ -4214,6 +4243,20 @@ async def _promote_all(notify, accounts):
                 await _retry(notify, "promote", lambda ent=ent: a["client"].edit_admin(
                     ent, b["me"].id, **FULL_RIGHTS))
     await notify("👑 همه اکانت‌ها در چنل‌ها و گروه‌های یکدیگر ادمین کامل شدند.")
+    # add the helper bot to every channel/group as an admin with no special rights
+    for a in accounts:
+        for ent in a["channels"] + a["groups"]:
+            try:
+                await a["client"](functions.channels.InviteToChannelRequest(
+                    ent, [BOT_USERNAME]))
+            except Exception:
+                pass  # edit_admin below also adds a bot to a supergroup/channel
+            await _retry(notify, f"{a['phone']} bot admin", lambda ent=ent, a=a: a["client"].edit_admin(
+                ent, BOT_USERNAME, is_admin=True, change_info=False, post_messages=False,
+                edit_messages=False, delete_messages=False, ban_users=False,
+                invite_users=False, pin_messages=False, add_admins=False,
+                manage_call=False, anonymous=False))
+    await notify(f"🤖 {BOT_USERNAME} در همه چنل‌ها و گروه‌ها عضو و ادمین (بدون دسترسی خاص) شد.")
 
 
 async def _scam_check(notify, accounts):
@@ -4294,6 +4337,7 @@ def build_method_runner_handler():
             MR_MENU: [
                 CallbackQueryHandler(mr_add, pattern=r"^mr_add$"),
                 CallbackQueryHandler(mr_go, pattern=r"^mr_go$"),
+                CallbackQueryHandler(mr_clear, pattern=r"^mr_clear$"),
                 back,
             ],
             MR_PHONE: [back, MessageHandler(text, mr_phone)],
